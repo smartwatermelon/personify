@@ -98,7 +98,7 @@ To check which file is actually live: `ls -l ~/.config/personify/VOICE.md`.
 
 Personify is the last prose pass on the path from "review this PR" to a posted comment that reads like a person wrote it.
 
-[pr-review](https://github.com/smartwatermelon/pr-review) calls personify directly: it drafts the review, then runs the draft through this skill before showing it to you for approval. If personify isn't installed, pr-review says so and shows the plain draft rather than failing.
+[pr-review](https://github.com/smartwatermelon/smartwatermelon-marketplace/tree/main/plugins/pr-review) calls personify directly: it drafts the review, then runs the draft through this skill before showing it to you for approval. If personify isn't installed, pr-review says so and shows the plain draft rather than failing.
 
 **Personify's output is final. Do not chain a further compression pass onto it.** A second pass that strips actors and full sentences undoes the rule that puts a person back in the sentence, which is one of the seven hard rules here. A `VOICE.md` outranks any such pass anyway: if your voice guide says you write in complete sentences, that is the target.
 
@@ -113,6 +113,10 @@ cd mcp-server && npm test
 ```
 
 The validator checks frontmatter keys, asserts `SKILL.md`'s version matches `.claude-plugin/plugin.json` exactly, and fails on any tracked Markdown file still citing a lettered pattern group from the deleted 1.x taxonomy.
+
+## Related
+
+Personify is not installed from the marketplace. The author's other Claude Code plugins, including pr-review, are in [smartwatermelon-marketplace](https://github.com/smartwatermelon/smartwatermelon-marketplace).
 
 ## License
 
