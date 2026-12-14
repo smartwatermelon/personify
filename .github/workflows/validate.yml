@@ -15,11 +15,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history, so the base commit exists for the version check.
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Validate SKILL.md structure
         run: python3 scripts/validate_skill.py
+      - name: Require a version bump when shipping files change
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/check_version_bump.py "$BASE_SHA"
       - name: Run structural tests
         # Two failures to catch, not one. A failing test makes unittest exit
         # nonzero, which the step catches on its own. But "Ran 0 tests" exits
