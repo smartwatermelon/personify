@@ -28,7 +28,7 @@ The runtime artifact is the skill directory, not `SKILL.md` alone: `scripts/leng
 ### Claude Code plugin
 
 ```
-/plugin marketplace add twistedmelonman/personify
+/plugin marketplace add smartwatermelon/personify
 /plugin install personify@personify
 ```
 

@@ -2,13 +2,13 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "personify",
   "description": "Draft prose in your own voice, for blog posts, site or app copy, and other public-facing text. A style and voice advisor that carries the length caps and the structural rules for PR descriptions and code comments.",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "author": {
     "name": "twistedmelonman",
     "url": "https://github.com/twistedmelonman"
   },
-  "homepage": "https://github.com/twistedmelonman/personify",
-  "repository": "https://github.com/twistedmelonman/personify",
+  "homepage": "https://github.com/smartwatermelon/personify",
+  "repository": "https://github.com/smartwatermelon/personify",
   "license": "MIT",
   "keywords": ["writing", "editing", "voice", "prose", "style", "skill"],
   "skills": ["./"]
