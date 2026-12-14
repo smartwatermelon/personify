@@ -303,6 +303,21 @@ class DiffTests(unittest.TestCase):
     def test_extensionless_without_shebang_skipped(self):
         self.assertEqual(lc.comment_blocks(hunk("Makefile", 1, ["# note"])), [])
 
+    def test_shebang_extensionless_hunk_missing_line_one(self):
+        diff = hunk("bin/tool", 5, ["# note"])
+        got = lc.comment_blocks(diff, lambda p: "#!/bin/sh\necho hi\n# note\n")
+        self.assertEqual([b.text for b in got], ["note"])
+
+    def test_extensionless_hunk_missing_line_one_without_shebang_skipped(self):
+        diff = hunk("Makefile", 5, ["# note"])
+        got = lc.comment_blocks(diff, lambda p: "all:\n\techo hi\n# note\n")
+        self.assertEqual(got, [])
+
+    def test_extensionless_hunk_missing_line_one_unreadable_skipped(self):
+        diff = hunk("bin/tool", 5, ["# note"])
+        self.assertEqual(lc.comment_blocks(diff, lambda p: None), [])
+        self.assertEqual(lc.comment_blocks(diff), [])
+
     def test_unknown_extension_skipped(self):
         self.assertEqual(lc.comment_blocks(hunk("a.md", 1, ["# Heading"])), [])
 

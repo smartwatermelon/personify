@@ -291,6 +291,24 @@ def _python_docstrings(
     return blocks, string_lines
 
 
+def _has_shebang(
+    path: str,
+    segments: list[list[tuple[int, str]]],
+    read_file: Callable[[str], str | None] | None,
+) -> bool:
+    """Whether line 1 of `path` starts with `#!`.
+
+    Uses line 1 from the diff when it is an added line; otherwise reads the file.
+    No readable file means no shebang, so the file is skipped.
+    """
+    for seg in segments:
+        for n, text in seg:
+            if n == 1:
+                return text.startswith("#!")
+    source = read_file(path) if read_file else None
+    return source is not None and source.startswith("#!")
+
+
 def comment_blocks(
     diff: str, read_file: Callable[[str], str | None] | None = None
 ) -> list[Block]:
@@ -302,8 +320,7 @@ def comment_blocks(
     blocks: list[Block] = []
     for path, segments in _added_segments(diff):
         ext = os.path.splitext(path)[1]
-        first = next((seg[0][1] for seg in segments if seg), "")
-        if ext == "" and not first.startswith("#!"):
+        if ext == "" and not _has_shebang(path, segments, read_file):
             continue
         if ext not in _HASH_EXTS | _SLASH_EXTS | {""}:
             continue
