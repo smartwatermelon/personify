@@ -28,7 +28,7 @@ NON_SHIPPING = (
     ".markdownlint.json",
 )
 
-VERSION_RE = re.compile(r"\A(\d+)\.(\d+)\.(\d+)\Z")
+VERSION_RE = re.compile(r"\A([0-9]+)\.([0-9]+)\.([0-9]+)\Z")
 
 
 def is_shipping(path: str) -> bool:

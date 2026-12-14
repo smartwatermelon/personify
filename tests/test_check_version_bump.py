@@ -75,7 +75,7 @@ class VersionBumpCase(unittest.TestCase):
         self.assertEqual(self.m.check([], "3.0.1", "3.0.1"), [])
 
     def test_malformed_version_fails_with_message(self):
-        for base, head in (("3.0", "3.0.1"), ("3.0.1", "v3.0.2"), ("3.0.1", "")):
+        for base, head in (("3.0", "3.0.1"), ("3.0.1", "3.0.\u0662"), ("3.0.1", "v3.0.2"), ("3.0.1", "")):
             problems = self.m.check(["SKILL.md"], base, head)
             self.assertEqual(len(problems), 1, (base, head))
             self.assertIn("not a valid X.Y.Z version", problems[0])
