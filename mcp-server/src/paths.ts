@@ -10,20 +10,24 @@ export function configRoot(env: NodeJS.ProcessEnv = process.env): string {
 
 export type VoiceGuide = { path: string; realpath: string };
 
-// Same lookup order as SKILL.md Step 0. `path` is the candidate looked up,
-// made absolute but not resolved through any symlink; `realpath` is its
-// resolved target, which is what the CLI's Read rule has to name for a
-// symlinked guide (~/.config/personify/VOICE.md usually is one).
+// SKILL.md Step 0 order: first candidate that resolves wins. `realpath` is
+// what a Read rule must name for a symlinked guide.
 export async function resolveVoiceGuide(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<VoiceGuide | null> {
-  const candidate = env.PERSONIFY_VOICE || join(configRoot(env), "VOICE.md");
-  const path = isAbsolute(candidate) ? candidate : resolve(candidate);
-  try {
-    return { path, realpath: await realpath(candidate) };
-  } catch {
-    // No guide is a supported state: the skill falls back to
-    // VOICE.example.md, which the installPath Read rule already covers.
-    return null;
+  const candidates = [
+    env.PERSONIFY_VOICE,
+    join(configRoot(env), "VOICE.md"),
+  ].filter((c): c is string => Boolean(c));
+  for (const candidate of candidates) {
+    const path = isAbsolute(candidate) ? candidate : resolve(candidate);
+    try {
+      return { path, realpath: await realpath(candidate) };
+    } catch {
+      // Try the next candidate.
+    }
   }
+  // No guide is a supported state: the skill falls back to VOICE.example.md,
+  // which the installPath Read rule already covers.
+  return null;
 }
