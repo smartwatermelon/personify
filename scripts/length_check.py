@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+import io
 import os
 import re
 import subprocess
 import sys
+import tokenize
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -132,6 +134,13 @@ _SLASH_EXTS = {
     ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".swift",
     ".c", ".h", ".cc", ".cpp", ".hpp", ".java", ".kt",
 }  # fmt: skip
+_DOC_SLASH = {".rs": ("///", "//!"), ".swift": ("///",)}
+# Heredoc/YAML block bodies are text. Unquoted delimiter must touch `<<`.
+_HEREDOC = re.compile(r"(?<![<\w(])<<[-~]?(?:\s*(['\"])([A-Za-z_]\w*)\1|([A-Za-z_]\w*))")
+_HEREDOC_RUBY = re.compile(r"(?<![<\w(])<<[-~](?:\s*(['\"])([A-Za-z_]\w*)\1|([A-Za-z_]\w*))")
+_YAML_BLOCK = re.compile(
+    r"^(\s*(?:-\s+)*)[^#\s][^#]*:\s+[|>][+-]?\d*\s*(#.*)?$|^(\s*)-\s+[|>][+-]?\d*\s*$"
+)
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 Segment = list[tuple[int, str]]
@@ -191,11 +200,19 @@ def _take_block(seg: Segment, i: int, opener: str) -> tuple[str, int]:
         closed = "*/" in s
         if closed:
             s = s[: s.index("*/")]
-        lines.append(s if j == i else re.sub(r"^\*+\s?", "", s))
+        lines.append(re.sub(r"^\*+\s?", "", s))
         j += 1
         if closed:
             break
     return "\n".join(lines), j
+
+
+def _doc_slash(s: str, ext: str) -> str | None:
+    """The `///` or `//!` marker that opens a doc comment line in this language."""
+    for m in _DOC_SLASH.get(ext, ()):
+        if s.startswith(m) and not s.startswith("////"):
+            return m
+    return None
 
 
 def _scan(seg: Segment, ext: str, skip: frozenset[int] = frozenset()) -> list[Block]:
@@ -207,31 +224,60 @@ def _scan(seg: Segment, ext: str, skip: frozenset[int] = frozenset()) -> list[Bl
     marker = "#" if hash_family else "//"
     out: list[Block] = []
     run: list[tuple[int, str]] = []
+    run_kind = "code-comment"
+    heredoc_end: str | None = None
+    yaml_indent: int | None = None
 
     def flush() -> None:
         # Banner lines such as "# ====" carry no letter or digit and are not prose.
         texts = [t for _, t in run if any(c.isalnum() for c in t)]
         if texts:
-            out.append(Block("", run[0][0], "code-comment", "\n".join(texts)))
+            out.append(Block("", run[0][0], run_kind, "\n".join(texts)))
         run.clear()
 
     i = 0
     while i < len(seg):
-        no, s = seg[i][0], seg[i][1].strip()
+        no, raw = seg[i]
+        s = raw.strip()
         if no in skip:
             flush()
             i += 1
             continue
-        if s.startswith(marker) and not s.startswith("#!"):
-            run.append((no, re.sub(r"^" + re.escape(marker[0]) + r"+\s?", "", s)))
+        if heredoc_end is not None:
+            flush()
+            if s == heredoc_end:
+                heredoc_end = None
+            i += 1
+            continue
+        if yaml_indent is not None:
+            if not s or len(raw) - len(raw.lstrip()) > yaml_indent:
+                flush()
+                i += 1
+                continue
+            yaml_indent = None
+        doc = _doc_slash(s, ext)
+        if doc or (s.startswith(marker) and not s.startswith("#!")):
+            kind = "docstring" if doc else "code-comment"
+            if run and kind != run_kind:
+                flush()
+            run_kind = kind
+            text = s[len(doc):] if doc else re.sub(r"^" + re.escape(marker[0]) + r"+", "", s)
+            run.append((no, text[1:] if text.startswith(" ") else text))
             i += 1
             continue
         flush()
+        run_kind = "code-comment"
+        if ext in (".sh", ".bash", ".rb", "") and "((" not in s and (
+            m := (_HEREDOC_RUBY if ext == ".rb" else _HEREDOC).search(s)
+        ):
+            heredoc_end = m.group(2) or m.group(3)
+        elif ext in (".yaml", ".yml") and (m := _YAML_BLOCK.match(raw)):
+            yaml_indent = len(m.group(1) if m.group(1) is not None else m.group(3))
         kind, text, nxt = "", "", i + 1
         if not hash_family and s.startswith("/*"):
-            doc = s.startswith("/**") and not s.startswith("/**/")
-            kind = "docstring" if doc else "code-comment"
-            text, nxt = _take_block(seg, i, "/**" if doc else "/*")
+            is_doc = s.startswith("/**") and not s.startswith(("/**/", "/***"))
+            kind = "docstring" if is_doc else "code-comment"
+            text, nxt = _take_block(seg, i, "/**" if is_doc else "/*")
         if kind:
             out.append(Block("", no, kind, text))
         i = nxt
@@ -243,18 +289,51 @@ _OPEN_QUOTE = re.compile(r"^[rRuUbBfF]{0,2}(\"{3}|'{3}|\"|')")
 _CLOSE_QUOTE = re.compile(r"(\"{3}|'{3}|\"|')\s*$")
 
 
+def _git_line_numbers(source: str) -> list[int]:
+    """Git line number for each line of `source` after `\\r` normalizing; index 0 is unused.
+
+    Git counts only `\\n`, while Python also treats a bare `\\r` as a line break.
+    """
+    nums = [0, 1]
+    for m in re.finditer(r"\r\n|\r|\n", source):
+        nums.append(nums[-1] + (m.group() != "\r"))
+    return nums
+
+
+def _multiline_string_lines(source: str) -> set[int]:
+    """Lines inside a string literal that spans lines; implicit concatenation is not one."""
+    fstring_start = getattr(tokenize, "FSTRING_START", None)
+    fstring_end = getattr(tokenize, "FSTRING_END", None)
+    lines: set[int] = set()
+    opened: list[int] = []
+    for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+        first: int | None = None
+        if tok.type == tokenize.STRING:
+            first = tok.start[0]
+        elif tok.type == fstring_start:
+            opened.append(tok.start[0])
+        elif tok.type == fstring_end and opened:
+            first = opened.pop()
+        if first is not None and tok.end[0] > first:
+            lines.update(range(first, tok.end[0] + 1))
+    return lines
+
+
 def _python_strings(source: str) -> tuple[list[tuple[int, int]], frozenset[int]] | None:
     """Docstring (first, last) line spans and every line inside a multi-line string."""
+    git_no = _git_line_numbers(source)
+    source = re.sub(r"\r\n?", "\n", source)
+
+    def to_git(n: int) -> int:
+        return git_no[n] if n < len(git_no) else n
+
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        string_lines = _multiline_string_lines(source)
+    except (SyntaxError, ValueError, RecursionError, MemoryError, tokenize.TokenError):
         return None
     docs: list[tuple[int, int]] = []
-    string_lines: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
-            if node.end_lineno and node.end_lineno > node.lineno:
-                string_lines.update(range(node.lineno, node.end_lineno + 1))
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             first = node.body[0] if node.body else None
             if (
@@ -263,8 +342,8 @@ def _python_strings(source: str) -> tuple[list[tuple[int, int]], frozenset[int]]
                 and isinstance(first.value.value, str)
                 and first.end_lineno
             ):
-                docs.append((first.lineno, first.end_lineno))
-    return sorted(docs), frozenset(string_lines)
+                docs.append((to_git(first.lineno), to_git(first.end_lineno)))
+    return sorted(docs), frozenset(to_git(n) for n in string_lines)
 
 
 def _python_docstrings(

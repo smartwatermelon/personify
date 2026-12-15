@@ -72,7 +72,8 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual(lc.measure(body, "pr"), 5)
 
     def test_single_paragraph_is_not_a_trailer(self):
-        self.assertEqual(lc.measure("Note: keep this\n", "pr"), len("Note: keep this"))
+        body = "Signed-off-by: A\nChange-Id: I1\n"
+        self.assertEqual(lc.measure(body, "pr"), len("Signed-off-by: A Change-Id: I1"))
 
     def test_lone_trailer_paragraph_is_counted(self):
         self.assertEqual(lc.measure("Signed-off-by: x\n", "pr"), len("Signed-off-by: x"))
@@ -397,10 +398,6 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(run_cli(["--diff"], diff).returncode, 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RobustnessTests(unittest.TestCase):
     def test_parser_recursion_error_yields_no_docstrings(self):
         src = ["def f():", f"    {TQ}" + "w " * 200 + TQ]
@@ -446,3 +443,80 @@ class RobustnessTests(unittest.TestCase):
 
     def test_banner_only_run_yields_no_block(self):
         self.assertEqual(lc.comment_blocks(hunk("a.sh", 2, ["# " + "=" * 300])), [])
+
+    def test_heredoc_body_is_not_comment(self):
+        for opener in ("cat <<'EOF'", "cat <<EOF", 'cat <<"EOF"', "cat <<-EOF > out"):
+            with self.subTest(opener=opener):
+                diff = hunk("a.sh", 1, [opener, "# " + "w" * 200, "EOF", "# " + "v" * 200])
+                self.assertEqual([b.line for b in lc.comment_blocks(diff)], [4])
+
+    def test_tab_indented_heredoc_terminator_ends_body(self):
+        diff = hunk("a.sh", 1, ["cat <<-EOF", "# " + "w" * 200, "\tEOF", "# " + "v" * 200])
+        self.assertEqual([b.line for b in lc.comment_blocks(diff)], [4])
+
+    def test_yaml_block_scalar_body_is_not_comment(self):
+        for head, body in (("run: |", "  "), ("run: >-", "  "), ("  - run: |+", "      "), ("k: >2", "  ")):
+            with self.subTest(head=head):
+                diff = hunk("a.yml", 1, [head, body + "# " + "w" * 200, "# " + "v" * 200])
+                self.assertEqual([b.line for b in lc.comment_blocks(diff)], [3])
+
+    def test_yaml_comment_after_scalar_still_flagged(self):
+        diff = hunk("a.yml", 1, ["run: |", "  echo hi", "next: 1", "# " + "v" * 200])
+        self.assertEqual([b.line for b in lc.comment_blocks(diff)], [4])
+
+    def test_star_banner_is_not_a_docstring(self):
+        diff = hunk("a.js", 1, ["/" + "*" * 60, " * Section", " " + "*" * 60 + "/"])
+        self.assertEqual([b.kind for b in lc.comment_blocks(diff)], ["code-comment"])
+
+    def test_triple_slash_is_docstring_in_rust_and_swift(self):
+        for path in ("a.rs", "a.swift"):
+            with self.subTest(path=path):
+                diff = hunk(path, 1, ["/// Doc line.", "/// more.", "// plain"])
+                got = [(b.kind, b.text.split()) for b in lc.comment_blocks(diff)]
+                self.assertEqual(
+                    got, [("docstring", ["Doc", "line.", "more."]), ("code-comment", ["plain"])]
+                )
+
+    def test_rust_inner_doc_and_four_slashes(self):
+        diff = hunk("a.rs", 1, ["//! Crate doc.", "//// not doc"])
+        self.assertEqual([b.kind for b in lc.comment_blocks(diff)], ["docstring", "code-comment"])
+
+    def test_triple_slash_stays_comment_elsewhere(self):
+        diff = hunk("a.go", 1, ["/// note"])
+        self.assertEqual([b.kind for b in lc.comment_blocks(diff)], ["code-comment"])
+
+    def test_shift_and_append_are_not_heredocs(self):
+        for path, line in (("a.rb", "items << x"), ("a.sh", "y=$(( 1 << n ))"), ("a.sh", "z=$((1<<n))")):
+            with self.subTest(line=line):
+                diff = hunk(path, 1, [line, "# " + "v" * 200])
+                self.assertEqual([b.line for b in lc.comment_blocks(diff)], [2])
+
+    def test_ruby_heredoc_needs_dash_or_tilde(self):
+        diff = hunk("a.rb", 1, ["x = <<~EOS", "# " + "w" * 200, "EOS", "# " + "v" * 200])
+        self.assertEqual([b.line for b in lc.comment_blocks(diff)], [4])
+
+    def test_yaml_sequence_scalar_body_is_not_comment(self):
+        diff = hunk("a.yml", 1, ["- |", "  # " + "w" * 200, "# " + "v" * 200])
+        self.assertEqual([b.line for b in lc.comment_blocks(diff)], [3])
+
+    def test_double_slash_inside_js_string_is_not_a_comment(self):
+        diff = hunk("a.js", 1, ['const u = "http://example.com/" + "' + "w" * 200 + '";'])
+        self.assertEqual(lc.comment_blocks(diff), [])
+
+    def test_bare_cr_does_not_shift_docstring_lines(self):
+        src = "x = 1\ry = 2\rdef f():\n    " + TQ + "doc" + TQ + "\n    return 1\n"
+        diff = hunk("a.py", 2, ["    " + TQ + "doc" + TQ])
+        got = [(b.kind, b.line, b.text) for b in lc.comment_blocks(diff, lambda p: src)]
+        self.assertEqual(got, [("docstring", 2, "doc")])
+
+    def test_implicit_concat_does_not_hide_comment(self):
+        src = ["x = ('a'", "# " + "w" * 200, "     'b')"]
+        self.assertEqual([b.line for b in blocks_of(src, {2})], [2])
+
+    def test_hash_inside_continued_string_is_not_comment(self):
+        src = ["x = 'a\\", "# " + "w" * 200 + "'"]
+        self.assertEqual(blocks_of(src, {2}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
