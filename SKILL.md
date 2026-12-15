@@ -1,6 +1,6 @@
 ---
 name: personify
-version: 3.0.2
+version: 3.0.3
 description: Draft prose in your own voice. Use for blog posts, site or app copy, and other public-facing text. Not needed for routine commit, PR or issue text unless asked. Reads an optional per-user voice guide (VOICE.md) and treats it as authoritative, so output sounds like a specific person rather than generically clean. Also carries the length caps and the structural rules for GitHub PR descriptions and code comments. Derivative of blader/humanizer (MIT); see license field.
 license: MIT (derivative of blader/humanizer; see Provenance)
 ---
